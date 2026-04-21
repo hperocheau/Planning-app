@@ -1,0 +1,36 @@
+# =============================================================
+#  .gitignore — Racine du projet
+# =============================================================
+
+# Dépendances
+node_modules/
+*/node_modules/
+
+# Variables d'environnement (NE JAMAIS COMMITER)
+.env
+.env.local
+.env.*.local
+backend/.env
+
+# Build
+dist/
+build/
+
+# Prisma
+backend/prisma/migrations/
+
+# Logs
+*.log
+npm-debug.log*
+
+# Éditeurs
+.vscode/settings.json
+.idea/
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+
+# OS
+.DS_Store
+Thumbs.db

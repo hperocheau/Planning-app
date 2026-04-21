@@ -1,0 +1,130 @@
+// =============================================================
+//  schema.prisma — Planning Techniciens
+//  Chemin : backend/prisma/schema.prisma
+// =============================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// -------------------------------------------------------------
+//  ENUMS
+// -------------------------------------------------------------
+
+/// Rôles disponibles dans l'application
+enum Profil {
+  TECHNICIEN  // Lecture planning propre + équipe (même région)
+  MANAGER     // CRUD planning de son équipe
+  ADMIN       // CRUD plannings de ses clients assignés
+  SUPER_ADMIN // Accès total
+}
+
+/// Types de prestation disponibles à la planification
+enum TypePrestation {
+  MS // Maintenance Standard
+  PR // Prestation de Remplacement (ou tout autre libellé métier)
+}
+
+// -------------------------------------------------------------
+//  TABLE : Utilisateur
+// -------------------------------------------------------------
+
+model Utilisateur {
+  id          String   @id @default(uuid())
+  nom         String
+  prenom      String
+  email       String   @unique
+  motDePasse  String   // Stocké hashé avec bcrypt
+  profil      Profil   @default(TECHNICIEN)
+  region      String   // Ex: "Ile-de-France", "Bretagne", etc.
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relations
+  clients         UtilisateurClient[] // Clients associés à cet utilisateur
+  clientsManages  ClientManager[]     // Clients dont cet utilisateur est manager
+  planifications  Planification[]     // Plannings assignés à cet utilisateur
+}
+
+// -------------------------------------------------------------
+//  TABLE : Client
+// -------------------------------------------------------------
+
+model Client {
+  id        String   @id @default(uuid())
+  nom       String
+  adresse   String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  utilisateurs   UtilisateurClient[] // Utilisateurs associés à ce client
+  managers       ClientManager[]     // Managers de ce client
+  planifications Planification[]     // Plannings liés à ce client
+}
+
+// -------------------------------------------------------------
+//  TABLE DE JONCTION : Utilisateur <-> Client
+//  Un utilisateur peut appartenir à plusieurs clients,
+//  un client peut avoir plusieurs utilisateurs.
+// -------------------------------------------------------------
+
+model UtilisateurClient {
+  utilisateurId String
+  clientId      String
+  assignedAt    DateTime @default(now())
+
+  utilisateur Utilisateur @relation(fields: [utilisateurId], references: [id], onDelete: Cascade)
+  client      Client      @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  @@id([utilisateurId, clientId])
+}
+
+// -------------------------------------------------------------
+//  TABLE DE JONCTION : Client <-> Manager (Utilisateur)
+//  Un client peut avoir plusieurs managers,
+//  un manager peut gérer plusieurs clients.
+// -------------------------------------------------------------
+
+model ClientManager {
+  clientId   String
+  managerId  String
+  assignedAt DateTime @default(now())
+
+  client  Client      @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  manager Utilisateur @relation(fields: [managerId], references: [id], onDelete: Cascade)
+
+  @@id([clientId, managerId])
+}
+
+// -------------------------------------------------------------
+//  TABLE : Planification
+// -------------------------------------------------------------
+
+model Planification {
+  id              String         @id @default(uuid())
+  dateHeureDebut  DateTime
+  dateHeureFin    DateTime
+  typePrestation  TypePrestation
+  description     String?        // Optionnel
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  // Clés étrangères
+  clientId      String
+  utilisateurId String
+
+  // Relations
+  client      Client      @relation(fields: [clientId], references: [id], onDelete: Restrict)
+  utilisateur Utilisateur @relation(fields: [utilisateurId], references: [id], onDelete: Restrict)
+
+  // Index pour les performances sur les requêtes planning
+  @@index([utilisateurId])
+  @@index([clientId])
+  @@index([dateHeureDebut, dateHeureFin])
+}
