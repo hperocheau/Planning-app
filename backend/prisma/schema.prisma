@@ -16,18 +16,25 @@ datasource db {
 //  ENUMS
 // -------------------------------------------------------------
 
-/// Rôles disponibles dans l'application
 enum Profil {
-  TECHNICIEN  // Lecture planning propre + équipe (même région)
-  MANAGER     // CRUD planning de son équipe
-  ADMIN       // CRUD plannings de ses clients assignés
-  SUPER_ADMIN // Accès total
+  TECHNICIEN
+  MANAGER
+  ADMIN
+  SUPER_ADMIN
 }
 
-/// Types de prestation disponibles à la planification
 enum TypePrestation {
-  MS // Maintenance Standard
-  PR // Prestation de Remplacement (ou tout autre libellé métier)
+  MS
+  PR
+}
+
+enum StatutPlanification {
+  PREVISIONNEL   // En attente de validation
+  VALIDE         // Confirmé
+  ANNULE         // Annulé
+  FORMATION      // Journée de formation
+  CONGES         // Congés
+  ARRET_MALADIE  // Arrêt maladie
 }
 
 // -------------------------------------------------------------
@@ -35,20 +42,19 @@ enum TypePrestation {
 // -------------------------------------------------------------
 
 model Utilisateur {
-  id          String   @id @default(uuid())
-  nom         String
-  prenom      String
-  email       String   @unique
-  motDePasse  String   // Stocké hashé avec bcrypt
-  profil      Profil   @default(TECHNICIEN)
-  region      String   // Ex: "Ile-de-France", "Bretagne", etc.
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  id         String   @id @default(uuid())
+  nom        String
+  prenom     String
+  email      String   @unique
+  motDePasse String
+  profil     Profil   @default(TECHNICIEN)
+  region     String
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
 
-  // Relations
-  clients         UtilisateurClient[] // Clients associés à cet utilisateur
-  clientsManages  ClientManager[]     // Clients dont cet utilisateur est manager
-  planifications  Planification[]     // Plannings assignés à cet utilisateur
+  clients        UtilisateurClient[]
+  clientsManages ClientManager[]
+  planifications Planification[]
 }
 
 // -------------------------------------------------------------
@@ -62,16 +68,13 @@ model Client {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  // Relations
-  utilisateurs   UtilisateurClient[] // Utilisateurs associés à ce client
-  managers       ClientManager[]     // Managers de ce client
-  planifications Planification[]     // Plannings liés à ce client
+  utilisateurs   UtilisateurClient[]
+  managers       ClientManager[]
+  planifications Planification[]
 }
 
 // -------------------------------------------------------------
 //  TABLE DE JONCTION : Utilisateur <-> Client
-//  Un utilisateur peut appartenir à plusieurs clients,
-//  un client peut avoir plusieurs utilisateurs.
 // -------------------------------------------------------------
 
 model UtilisateurClient {
@@ -86,9 +89,7 @@ model UtilisateurClient {
 }
 
 // -------------------------------------------------------------
-//  TABLE DE JONCTION : Client <-> Manager (Utilisateur)
-//  Un client peut avoir plusieurs managers,
-//  un manager peut gérer plusieurs clients.
+//  TABLE DE JONCTION : Client <-> Manager
 // -------------------------------------------------------------
 
 model ClientManager {
@@ -107,23 +108,21 @@ model ClientManager {
 // -------------------------------------------------------------
 
 model Planification {
-  id              String         @id @default(uuid())
+  id              String              @id @default(uuid())
   dateHeureDebut  DateTime
   dateHeureFin    DateTime
   typePrestation  TypePrestation
-  description     String?        // Optionnel
-  createdAt       DateTime       @default(now())
-  updatedAt       DateTime       @updatedAt
+  statut          StatutPlanification @default(PREVISIONNEL)
+  description     String?
+  createdAt       DateTime            @default(now())
+  updatedAt       DateTime            @updatedAt
 
-  // Clés étrangères
   clientId      String
   utilisateurId String
 
-  // Relations
   client      Client      @relation(fields: [clientId], references: [id], onDelete: Restrict)
   utilisateur Utilisateur @relation(fields: [utilisateurId], references: [id], onDelete: Restrict)
 
-  // Index pour les performances sur les requêtes planning
   @@index([utilisateurId])
   @@index([clientId])
   @@index([dateHeureDebut, dateHeureFin])

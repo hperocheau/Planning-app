@@ -1,219 +1,170 @@
 // =============================================================
 //  PlanningPage.jsx — Page principale du planning
 //  Chemin : frontend/src/pages/PlanningPage.jsx
+//
+//  Layout : h-screen flex flex-col → la grille remplit le reste
+//  de la fenêtre sans espace mort en bas.
 // =============================================================
 
-import { useState, useEffect, useRef, useCallback } from 'react';
-import FullCalendar from '@fullcalendar/react';
-import timeGridPlugin from '@fullcalendar/timegrid';
-import dayGridPlugin  from '@fullcalendar/daygrid';
-import interactionPlugin from '@fullcalendar/interaction';
-import frLocale from '@fullcalendar/core/locales/fr';
-
-import Navbar from '../components/layout/Navbar';
+import { useState, useEffect, useCallback, useRef } from 'react';
+import Navbar            from '../components/layout/Navbar';
+import PlanningGrid      from '../components/planning/PlanningGrid';
 import PlanningFormModal from '../components/planning/PlanningFormModal';
-import { apiGetPlannings, apiGetTechnicians } from '../api';
+import EventDetailModal  from '../components/planning/EventDetailModal';
+import { apiGetPlannings, apiGetTechnicians, apiDeletePlanning } from '../api';
 import { useAuth } from '../context/AuthContext';
-
-// Badge coloré selon le type de prestation
-const COLORS = { MS: '#4F46E5', PR: '#0891B2' };
 
 export default function PlanningPage() {
   const { isManager } = useAuth();
-  const calendarRef   = useRef(null);
 
-  const [events,       setEvents]       = useState([]);
-  const [technicians,  setTechnicians]  = useState([]);
-  const [view,         setView]         = useState('timeGridWeek'); // 7j ou mois
-  const [filters,      setFilters]      = useState({ utilisateurId: null, region: null });
-  const [modalData,    setModalData]    = useState(null);  // null = fermé
-  const [editData,     setEditData]     = useState(null);
+  const [events,      setEvents]      = useState([]);
+  const [technicians, setTechnicians] = useState([]);
+  const [filters,     setFilters]     = useState({ utilisateurId: null, region: null });
+  const [loading,     setLoading]     = useState(false);
+  const [detailModal, setDetailModal] = useState(null);
+  const [formModal,   setFormModal]   = useState(null);
+  const [editModal,   setEditModal]   = useState(null);
 
-  // Charger les techniciens pour la légende
+  const dateRangeRef = useRef(null);
+  const filtersRef   = useRef(filters);
+  useEffect(() => { filtersRef.current = filters; }, [filters]);
+
+  // ── Techniciens ─────────────────────────────────────────────
   useEffect(() => {
     apiGetTechnicians(filters.region ? { regionFilter: filters.region } : {})
-      .then(r => setTechnicians(r.data.technicians));
+      .then(r => setTechnicians(r.data.technicians))
+      .catch(console.error);
   }, [filters.region]);
 
-  // Charger les événements
-  const loadEvents = useCallback(async (info) => {
+  // ── Fetch événements ────────────────────────────────────────
+  const fetchEvents = useCallback(async (range) => {
+    if (!range) return;
+    setLoading(true);
     try {
-      const params = {
-        start: info.startStr,
-        end:   info.endStr,
-        ...(filters.utilisateurId && { utilisateurId: filters.utilisateurId }),
-      };
-      const { data } = await apiGetPlannings(params);
-      setEvents(data.events);
+      const f = filtersRef.current;
+      const { data } = await apiGetPlannings({
+        start: range.start, end: range.end,
+        ...(f.utilisateurId && { utilisateurId: f.utilisateurId }),
+      });
+      setEvents(data.events ?? []);
     } catch (err) {
       console.error('Erreur chargement planning', err);
+      setEvents([]);
+    } finally {
+      setLoading(false);
     }
-  }, [filters]);
+  }, []);
 
-  // Changer la vue (7j / mois)
-  const handleViewChange = (newView) => {
-    setView(newView);
-    calendarRef.current?.getApi().changeView(newView);
+  useEffect(() => {
+    if (dateRangeRef.current) fetchEvents(dateRangeRef.current);
+  }, [filters, fetchEvents]);
+
+  const refresh = useCallback(() => {
+    if (dateRangeRef.current) fetchEvents(dateRangeRef.current);
+  }, [fetchEvents]);
+
+  const handleDateRangeChange = useCallback((range) => {
+    dateRangeRef.current = range;
+    fetchEvents(range);
+  }, [fetchEvents]);
+
+  const handleEventClick = useCallback((ev) => setDetailModal(ev), []);
+
+  const handleCellClick = useCallback((techId, date) => {
+    if (!isManager) return;
+    const debut = new Date(date); debut.setHours(8,  0, 0, 0);
+    const fin   = new Date(date); fin.setHours(18, 0, 0, 0);
+    setFormModal({ prefillData: { utilisateurId: techId, dateHeureDebut: debut.toISOString(), dateHeureFin: fin.toISOString() } });
+  }, [isManager]);
+
+  const handleDelete = async (eventId) => {
+    try {
+      await apiDeletePlanning(eventId);
+      setDetailModal(null);
+      refresh();
+    } catch (e) { console.error(e); }
   };
 
-  // Clic sur une case vide → formulaire prérempli avec le technicien
-  const handleDateClick = (info) => {
-    if (!isManager) return;
-    setModalData({
-      dateHeureDebut: info.dateStr,
-      dateHeureFin:   new Date(new Date(info.dateStr).getTime() + 2 * 3600000).toISOString(),
+  const handleEdit = (ev) => {
+    setDetailModal(null);
+    setEditModal({
+      id:             ev.id,
+      dateHeureDebut: ev.start,
+      dateHeureFin:   ev.end,
+      typePrestation: ev.extendedProps?.typePrestation,
+      statut:         ev.extendedProps?.statut,
+      description:    ev.extendedProps?.description,
+      client:         ev.extendedProps?.client,
+      utilisateur:    ev.extendedProps?.utilisateur,
     });
   };
 
-  // Clic sur un événement existant → modifier
-  const handleEventClick = (info) => {
-    if (!isManager) return;
-    setEditData(info.event.extendedProps);
-  };
-
-  const handleModalSuccess = () => {
-    setModalData(null);
-    setEditData(null);
-    calendarRef.current?.getApi().refetchEvents();
-  };
+  const filteredTechs = technicians.filter(t =>
+    !filters.utilisateurId || t.id === filters.utilisateurId
+  );
 
   return (
-    <div className="min-h-screen bg-gray-50 flex flex-col">
+    // h-screen + flex flex-col : la page occupe exactement la hauteur de la fenêtre
+    <div className="h-screen flex flex-col overflow-hidden bg-gray-50">
 
-      {/* Barre de navigation */}
       <Navbar
         onTechnicianFilter={id     => setFilters(f => ({ ...f, utilisateurId: id }))}
         onRegionFilter    ={region => setFilters(f => ({ ...f, region }))}
+        onNewRequest={() => setFormModal({ prefillData: null })}
+        loading={loading}
       />
 
-      {/* Contenu principal */}
-      <div className="flex-1 p-4 md:p-6">
+      {/* Zone principale : prend tout l'espace restant */}
+      <div className="flex-1 min-h-0 flex flex-col p-3 md:p-4 gap-3 overflow-hidden">
 
-        {/* Barre d'outils du planning */}
-        <div className="flex items-center justify-between mb-4 flex-wrap gap-3">
-          <h1 className="text-xl font-bold text-gray-900">Planning des techniciens</h1>
-
+        {/* En-tête discret */}
+        <div className="flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2">
-            {/* Toggle 7j / Mois */}
-            <div className="flex bg-white border border-gray-200 rounded-lg p-1 gap-1">
-              <button
-                onClick={() => handleViewChange('timeGridWeek')}
-                className={`px-3 py-1.5 rounded text-sm font-medium transition
-                  ${view === 'timeGridWeek'
-                    ? 'bg-indigo-600 text-white'
-                    : 'text-gray-600 hover:bg-gray-100'}`}
-              >
-                7 jours
-              </button>
-              <button
-                onClick={() => handleViewChange('dayGridMonth')}
-                className={`px-3 py-1.5 rounded text-sm font-medium transition
-                  ${view === 'dayGridMonth'
-                    ? 'bg-indigo-600 text-white'
-                    : 'text-gray-600 hover:bg-gray-100'}`}
-              >
-                Mois
-              </button>
-            </div>
-          </div>
-        </div>
-
-        {/* Légende des techniciens */}
-        {technicians.length > 0 && (
-          <div className="flex flex-wrap gap-2 mb-4">
-            {technicians
-              .filter(t => !filters.utilisateurId || t.id === filters.utilisateurId)
-              .map((t, i) => (
-                <span key={t.id}
-                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium bg-white border border-gray-200 text-gray-700"
-                >
-                  <span className="w-2 h-2 rounded-full"
-                    style={{ backgroundColor: ['#4F46E5','#0891B2','#059669','#D97706','#DC2626','#7C3AED'][i % 6] }}
-                  />
-                  {t.prenom} {t.nom}
-                  <span className="text-gray-400">· {t.region}</span>
-                </span>
-              ))}
-          </div>
-        )}
-
-        {/* Légende types */}
-        <div className="flex gap-4 mb-4">
-          {Object.entries(COLORS).map(([type, color]) => (
-            <span key={type} className="flex items-center gap-1.5 text-xs text-gray-600">
-              <span className="w-3 h-3 rounded" style={{ backgroundColor: color }} />
-              {type === 'MS' ? 'Maintenance Standard' : 'Prestation de Remplacement'}
-            </span>
-          ))}
-        </div>
-
-        {/* Calendrier */}
-        <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
-          <FullCalendar
-            ref={calendarRef}
-            plugins={[timeGridPlugin, dayGridPlugin, interactionPlugin]}
-            initialView={view}
-            locale={frLocale}
-            headerToolbar={{
-              left:   'prev,next today',
-              center: 'title',
-              right:  '',
-            }}
-            events={(info, successCallback, failureCallback) => {
-              loadEvents(info)
-                .then(() => successCallback(events))
-                .catch(failureCallback);
-            }}
-            eventSources={[{
-              events: async (info, successCallback) => {
-                try {
-                  const params = {
-                    start: info.startStr,
-                    end:   info.endStr,
-                    ...(filters.utilisateurId && { utilisateurId: filters.utilisateurId }),
-                  };
-                  const { data } = await apiGetPlannings(params);
-                  successCallback(data.events);
-                } catch { successCallback([]); }
-              },
-            }]}
-            dateClick={handleDateClick}
-            eventClick={handleEventClick}
-            editable={false}
-            selectable={isManager}
-            height="auto"
-            slotMinTime="07:00:00"
-            slotMaxTime="20:00:00"
-            allDaySlot={false}
-            nowIndicator={true}
-            businessHours={{ daysOfWeek: [1,2,3,4,5], startTime: '08:00', endTime: '18:00' }}
-            eventContent={({ event }) => (
-              <div className="px-1 py-0.5 overflow-hidden">
-                <div className="font-semibold text-xs truncate">{event.title}</div>
-                <div className="text-xs opacity-80 truncate">
-                  {event.extendedProps?.utilisateur?.prenom} {event.extendedProps?.utilisateur?.nom}
-                </div>
-              </div>
+            <h1 className="text-lg font-bold text-gray-900">Planning des techniciens</h1>
+            {loading && (
+              <svg className="animate-spin w-4 h-4 text-indigo-400" fill="none" viewBox="0 0 24 24">
+                <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"/>
+                <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/>
+              </svg>
             )}
-          />
+          </div>
+          {!isManager && (
+            <span className="text-xs text-gray-400 italic">
+              💡 Cliquez sur une planification pour voir les détails
+            </span>
+          )}
         </div>
+
+        {/* Grille — flex-1 pour remplir l'espace restant */}
+        <PlanningGrid
+          events={events}
+          technicians={filteredTechs}
+          onDateRangeChange={handleDateRangeChange}
+          onEventClick={handleEventClick}
+          onCellClick={handleCellClick}
+        />
       </div>
 
-      {/* Modal Nouvelle demande (clic sur date vide) */}
-      {modalData && isManager && (
-        <PlanningFormModal
-          prefillData={modalData}
-          onClose={() => setModalData(null)}
-          onSuccess={handleModalSuccess}
+      {detailModal && (
+        <EventDetailModal
+          event={detailModal}
+          onClose={() => setDetailModal(null)}
+          onEdit={isManager   ? () => handleEdit(detailModal)      : undefined}
+          onDelete={isManager ? () => handleDelete(detailModal.id) : undefined}
         />
       )}
-
-      {/* Modal Modification (clic sur événement) */}
-      {editData && isManager && (
+      {formModal && isManager && (
         <PlanningFormModal
-          editData={editData}
-          onClose={() => setEditData(null)}
-          onSuccess={handleModalSuccess}
+          prefillData={formModal.prefillData}
+          onClose={() => setFormModal(null)}
+          onSuccess={() => { setFormModal(null); refresh(); }}
+        />
+      )}
+      {editModal && isManager && (
+        <PlanningFormModal
+          editData={editModal}
+          onClose={() => setEditModal(null)}
+          onSuccess={() => { setEditModal(null); refresh(); }}
         />
       )}
     </div>
